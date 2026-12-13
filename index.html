@@ -153,7 +153,7 @@ function store() { localStorage.setItem('todo.data', JSON.stringify(S)); localSt
 
 // ---- 말·글에서 날짜만 읽는다 (PC 빠른 입력과 같은 날짜 규칙). 날짜 말은 제목에서 뺀다 ----
 // 오늘·내일·모레·글피 · 금요일 · 이번 주/다음 주 (금요일) · 3일 후 · 2주 뒤 · 12월 20일 · 12/20 · 12.20. · 20일 · 월말 · 다음 달 10일
-var WD = '[월화수목금토일]', TAIL = '(?:\\s*(?:까지는|까지|에는|에|마감|부터))?', END = '(?=\\s)';
+var WD = '[월화수목금토일]', TAIL = '(?:\\s*(?:까지는|까지만|까지|에는|엔|에|은|는|쯤|경|께|마감|부터))?', END = '(?=\\s)';
 var WDP = '(?:\\s*\\(\\s*[월화수목금토일](?:요일)?\\s*\\))?', LB = '(?<=[\\s~])', SB = '(?<=\\s)';
 function dowOf(c) { return '일월화수목금토'.indexOf(c.charAt(0)); }
 function mk(y, m, d) { var x = new Date(y, m - 1, d); return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d ? x : null; }
@@ -193,13 +193,13 @@ function parseCore(text) {
   || take(SB + '글피' + TAIL + '(?=\\s)', function () { return plus(t, 3); })
   || take(SB + '(\\d{1,3})\\s*일\\s*(?:후|뒤)' + TAIL + END, function (m) { return plus(t, N(m[1])); })
   || take(SB + '(\\d{1,2})\\s*주\\s*(?:후|뒤)' + TAIL + END, function (m) { return plus(t, 7 * N(m[1])); })
-  || take(SB + WK + '\\s*(' + WD + ')(?:요일)?' + TAIL + END, function (m) { return plus(monday(t), 7 * weeks(m[1]) + (dowOf(m[2]) + 6) % 7); })
-  || take(SB + WK + '\\s*(?:중|안|내)?' + TAIL + '(?=\\s)', function (m) { var w = weeks(m[1]); return w === 0 ? plus(monday(t), 4) : plus(monday(t), 7 * w); })
+  || take(SB + WK + '\\s*(' + WD + ')(?:요일)?' + TAIL + END, function (m) { var w = weeks(m[1]), x = plus(monday(t), 7 * w + (dowOf(m[2]) + 6) % 7); return w === 0 && x < t ? plus(x, 7) : x; })
+  || take(SB + WK + '\\s*(?:중|안|내)?' + TAIL + '(?=\\s)(?!\\s*[월화수목금토일]요일)', function (m) { var w = weeks(m[1]), f = plus(monday(t), 4); if (f < t) f = plus(f, 7); return w === 0 ? f : plus(monday(t), 7 * w); })
   || take(SB + '(' + WD + ')요일' + TAIL + END, function (m) { return nextDow(t, dowOf(m[1])); })
-  || take(SB + '(?:이번\\s*)?(?:달|월)\\s*말' + TAIL + '(?=\\s)', function () { return new Date(t.getFullYear(), t.getMonth() + 1, 0); })
   || take(SB + '다음\\s*달\\s*말' + TAIL + '(?=\\s)', function () { return new Date(t.getFullYear(), t.getMonth() + 2, 0); })
   || take(SB + '다음\\s*달\\s*(\\d{1,2})\\s*일' + TAIL + END, function (m) { var x = new Date(t.getFullYear(), t.getMonth() + 1, 1); return safeDay(x.getFullYear(), x.getMonth() + 1, N(m[1])); })
-  || take(LB + '(\\d{1,2})\\s*일' + WDP + TAIL + '(?=\\s)', function (m) {
+  || take(SB + '(?<!다음\\s*)(?:이번\\s*)?(?:달|월)\\s*말' + TAIL + '(?=\\s)', function () { return new Date(t.getFullYear(), t.getMonth() + 1, 0); })
+  || take(LB + '(?<!월\\s{0,3})(\\d{1,2})\\s*일' + WDP + TAIL + '(?=\\s)', function (m) {
        var d = N(m[1]); if (d < 1 || d > 31) return null;
        var x = safeDay(t.getFullYear(), t.getMonth() + 1, d);
        if (x < t) { var nx = new Date(t.getFullYear(), t.getMonth() + 1, 1); x = safeDay(nx.getFullYear(), nx.getMonth() + 1, d); }
@@ -334,8 +334,9 @@ function syncNow() {
   fetch(U, { method: 'POST', body: body(), signal: ctl ? ctl.signal : undefined, credentials: 'omit' })
     .then(function (r) { return r.json(); })
     .then(function (d) {
-      clearTimeout(to); busy = false; lastSync = now(); okAt = startAt; try { localStorage.setItem('todo.okAt', String(okAt)); } catch (e) {}
+      clearTimeout(to); busy = false; lastSync = now();
       if (!d || d.error || !d.items) { dirty = true; store(); $('state').textContent = d && d.error === 'key' ? '열쇠가 맞지 않음' : '맞추지 못함'; return; }
+      okAt = startAt; try { localStorage.setItem('todo.okAt', String(okAt)); } catch (e) {}
       var before = sig();
       // 보내는 사이 폰에서 고친 것은 남긴다
       var map = {};
