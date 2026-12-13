@@ -153,7 +153,7 @@ function store() { localStorage.setItem('todo.data', JSON.stringify(S)); localSt
 
 // ---- 말·글에서 날짜만 읽는다 (PC 빠른 입력과 같은 날짜 규칙). 날짜 말은 제목에서 뺀다 ----
 // 오늘·내일·모레·글피 · 금요일 · 이번 주/다음 주 (금요일) · 3일 후 · 2주 뒤 · 12월 20일 · 12/20 · 12.20. · 20일 · 월말 · 다음 달 10일
-var WD = '[월화수목금토일]', TAIL = '(?:\\s*(?:까지는|까지만|까지|에는|엔|에|은|는|쯤|경|께|마감|부터))?', END = '(?=\\s)';
+var WD = '[월화수목금토일]', TAIL = '(?:\\s*(?:까지는|까지만|까지|에는|엔|에|은|는|날|쯤|경|께|마감|부터))?', END = '(?=\\s)';
 var WDP = '(?:\\s*\\(\\s*[월화수목금토일](?:요일)?\\s*\\))?', LB = '(?<=[\\s~])', SB = '(?<=\\s)';
 function dowOf(c) { return '일월화수목금토'.indexOf(c.charAt(0)); }
 function mk(y, m, d) { var x = new Date(y, m - 1, d); return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d ? x : null; }
