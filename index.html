@@ -173,6 +173,7 @@ function parse(text) {
 }
 function parseCore(text) {
   var keep = [];
+  text = text.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
   var s = (' ' + text.trim() + ' ').replace(/(\d+\s*(?:일|주|시간|분)\s*전\s*(?:부터|(?:에\s*)?알림)|(?:전날|당일)\s*(?:에\s*)?알림|알림\s*(?:없이|없음|끄기))/g, function (m) { keep.push(m); return ' \u0001' + (keep.length - 1) + '\u0001 '; }), due = null, n0 = new Date(), t = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate());
   function N(x) { return parseInt(x, 10); }
   function take(p, f) {
@@ -188,6 +189,7 @@ function parseCore(text) {
   || take(LB + '(\\d{1,2})\\s*\\.\\s*(\\d{1,2})\\s*\\.(?!\\d)' + WDP + TAIL + END, function (m) { return monthDay(t, N(m[1]), N(m[2])); })
   || take(LB + '(\\d{1,2})\\s*[/.]\\s*(\\d{1,2})(?![\\d.])' + WDP + TAIL + '(?=\\s)', function (m) { return monthDay(t, N(m[1]), N(m[2])); })
   || take(SB + '(오늘|금일)' + TAIL + '(?=\\s)', function () { return t; })
+  || take(SB + '내일\\s*모레' + TAIL + '(?=\\s)', function () { return plus(t, 2); })
   || take(SB + '(내일|명일)' + TAIL + '(?=\\s)', function () { return plus(t, 1); })
   || take(SB + '모레' + TAIL + '(?=\\s)', function () { return plus(t, 2); })
   || take(SB + '글피' + TAIL + '(?=\\s)', function () { return plus(t, 3); })
