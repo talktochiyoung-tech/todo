@@ -330,10 +330,13 @@ var okAt = 0; try { okAt = +(localStorage.getItem('todo.okAt') || 0); } catch (e
 function syncNow() {
   if (!U || !K) return;
   if (busy) { again = true; return; }
-  busy = true; dirty = false; var startAt = now(); $('state').textContent = '맞추는 중…';
+  busy = true; dirty = false; var startAt = now(), prevOk = okAt; $('state').textContent = '맞추는 중…';
+  // 한 번 잘 맞춘 뒤로는 그 뒤에 고친 것만 보낸다. 오래 안 연 폰의 옛 사본이 지운 할 일을 되살리지 않게
+  // (지운 표시는 30일 뒤 정리되므로, 옛 사본을 통째로 보내면 '처음 보는 할 일'로 다시 들어간다)
+  var sent = prevOk ? S.items.filter(function (i) { return (i.updated || 0) >= prevOk - 60000; }) : S.items;
   var ctl = window.AbortController ? new AbortController() : null;
   var to = setTimeout(function () { if (ctl) ctl.abort(); }, 30000);
-  fetch(U, { method: 'POST', body: body(), signal: ctl ? ctl.signal : undefined, credentials: 'omit' })
+  fetch(U, { method: 'POST', body: body(sent), signal: ctl ? ctl.signal : undefined, credentials: 'omit' })
     .then(function (r) { return r.json(); })
     .then(function (d) {
       clearTimeout(to); busy = false; lastSync = now();
@@ -343,7 +346,12 @@ function syncNow() {
       // 보내는 사이 폰에서 고친 것은 남긴다
       var map = {};
       d.items.forEach(function (i) { map[i.id] = i; });
-      S.items.forEach(function (i) { var m = map[i.id]; if (!m || (i.updated || 0) > (m.updated || 0)) map[i.id] = i; });
+      S.items.forEach(function (i) {
+        var m = map[i.id];
+        if (m) { if ((i.updated || 0) > (m.updated || 0)) map[i.id] = i; }
+        // 서버에 없는 것: 이번에 보냈거나 보내는 사이 고친 것만 남긴다. 그 밖의 것은 서버에서 정리된 옛것
+        else if (!prevOk || (i.updated || 0) >= prevOk - 60000) map[i.id] = i;
+      });
       S.items = Object.keys(map).map(function (k) { return map[k]; });
       if ((d.listsUpdated || 0) >= (S.listsUpdated || 0)) { S.lists = d.lists; S.listsUpdated = d.listsUpdated; }
       store();
