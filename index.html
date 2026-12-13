@@ -68,6 +68,25 @@ main { padding:4px 12px 120px; }
 .vrow { display:flex; gap:8px; width:100%; max-width:360px; }
 .vrow button { flex:1; border-radius:12px; padding:13px; font:inherit; border:1px solid var(--line); background:var(--sf); color:var(--tx); }
 .vrow .main { background:var(--ac); border-color:var(--ac); color:#fff; font-weight:600; }
+button { touch-action:manipulation; }
+.cal { background:var(--sf); border-radius:12px; padding:8px 6px; margin-bottom:10px; box-shadow:0 1px 2px rgba(0,0,0,.05); }
+.calhead { display:flex; align-items:center; gap:6px; padding:2px 4px 8px; }
+.calhead b { flex:1; text-align:center; font-size:16px; }
+.calhead button { border:1px solid var(--line); background:var(--bg); color:var(--tx); border-radius:8px; padding:5px 12px; font:inherit; font-size:14px; }
+.calgrid { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:2px; }
+.calgrid .wd { text-align:center; font-size:11px; color:var(--mu); padding:2px 0; }
+.cd { min-height:56px; border:none; background:none; color:var(--tx); border-radius:8px; padding:3px 1px; display:flex; flex-direction:column; align-items:stretch; gap:1px; font:inherit; text-align:left; overflow:hidden; }
+.cd .n { font-size:12px; text-align:center; align-self:center; padding:0 6px; border-radius:10px; }
+.cd.sun .n { color:var(--dn); }
+.cd.sat .n { color:var(--ac); }
+.cd.other { opacity:.35; }
+.cd.today .n { background:var(--ac); color:#fff; }
+.cd.sel { background:var(--acw); }
+.cd .e { font-size:10px; line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--bg); border-radius:3px; padding:0 2px; }
+.cd .e.late { color:var(--dn); }
+.cd .e.dn { color:var(--mu); text-decoration:line-through; }
+.cd .more { font-size:10px; color:var(--mu); text-align:center; }
+.dayhead { font-size:14px; color:var(--mu); margin:4px 4px 8px; }
 </style>
 </head><body>
 <header>
@@ -75,11 +94,11 @@ main { padding:4px 12px 120px; }
   <div class="chips" id="chips"></div>
 </header>
 <main id="list"></main>
-<div class="bar">
-  <input id="new" placeholder="할 일 추가 (내일·모레·오늘이라고 말하면 날짜도)" enterkeyhint="done" autocomplete="off">
-  <button class="mic" id="mic" aria-label="말로 넣기">🎤</button>
-  <button class="add" id="addBtn">추가</button>
-</div>
+<form class="bar" id="bar" autocomplete="off">
+  <input id="new" placeholder="할 일 (내일·금요일·12월 20일도 알아들어요)" enterkeyhint="done" autocomplete="off">
+  <button type="button" class="mic" id="mic" aria-label="말로 넣기">🎤</button>
+  <button type="submit" class="add" id="addBtn">추가</button>
+</form>
 <div class="msg" id="msg"></div>
 <div class="sheet" id="sheet" hidden>
   <div class="panel">
@@ -117,6 +136,8 @@ var voiceMode = /[?&]v=1(&|$)/.test(location.search);
 var S = { items: [], lists: ['업무', '개인'], listsUpdated: 0 };
 var view = localStorage.getItem('todo.view') || '오늘';
 var showDone = false, editing = null, timer = null, busy = false, again = false, dirty = false;
+var lastTap = 0, lastSync = 0;
+var selDay = null, calMonth = null; // 달력: 고른 날(yyyy-MM-dd), 보이는 달(그달 1일)
 try { var c = JSON.parse(localStorage.getItem('todo.data') || 'null'); if (c && c.items) S = c; } catch (e) {}
 try { dirty = localStorage.getItem('todo.dirty') === '1'; } catch (e) {}
 
@@ -130,19 +151,62 @@ function esc(t) { var d = document.createElement('div'); d.textContent = t; retu
 function live() { return S.items.filter(function (i) { return !i.deleted; }); }
 function store() { localStorage.setItem('todo.data', JSON.stringify(S)); localStorage.setItem('todo.dirty', dirty ? '1' : '0'); }
 
-// 말한 내용에서 날짜 읽기: "내일 ○○" → 마감 내일
+// ---- 말·글에서 날짜만 읽는다 (PC 빠른 입력과 같은 날짜 규칙). 날짜 말은 제목에서 뺀다 ----
+// 오늘·내일·모레·글피 · 금요일 · 이번 주/다음 주 (금요일) · 3일 후 · 2주 뒤 · 12월 20일 · 12/20 · 12.20. · 20일 · 월말 · 다음 달 10일
+var WD = '[월화수목금토일]', TAIL = '(?:\\s*(?:까지|에는|에|마감|부터))?';
+var WDP = '(?:\\s*\\(\\s*[월화수목금토일](?:요일)?\\s*\\))?', LB = '(?<=[\\s~])', SB = '(?<=\\s)';
+function dowOf(c) { return '일월화수목금토'.indexOf(c.charAt(0)); }
+function mk(y, m, d) { var x = new Date(y, m - 1, d); return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d ? x : null; }
+function plus(t, n) { return new Date(t.getFullYear(), t.getMonth(), t.getDate() + n); }
+function monday(t) { return plus(t, -((t.getDay() + 6) % 7)); }
+function safeDay(y, m, d) { return new Date(y, m - 1, Math.min(d, new Date(y, m, 0).getDate())); }
+function nextDow(t, w) { var x = t; while (x.getDay() !== w) x = plus(x, 1); return x; }
+function monthDay(t, m, d) {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  var x = mk(t.getFullYear(), m, d); if (!x) return null;
+  return x < plus(t, -30) ? mk(t.getFullYear() + 1, m, d) : x;
+}
 function parse(text) {
-  var due = null, t = text.trim();
-  var words = [['오늘', 0], ['내일', 1], ['모레', 2], ['다음 주', 7], ['다음주', 7]];
-  for (var i = 0; i < words.length; i++) {
-    if (t.indexOf(words[i][0]) >= 0) { due = day(words[i][1]); break; }
+  var s = ' ' + text.trim() + ' ', due = null, n0 = new Date(), t = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate());
+  function N(x) { return parseInt(x, 10); }
+  function take(p, f) {
+    var m = new RegExp(p).exec(s); if (!m) return false;
+    var d = f(m); if (!d) return false;
+    due = ymd(d); s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); return true;
   }
-  return { title: t, due: due };
+  var WK = '(이번\\s*주|금주|다음\\s*주|담주|차주|다다음\\s*주)';
+  function weeks(w) { w = w.replace(/\s+/g, ''); return w === '이번주' || w === '금주' ? 0 : w === '다다음주' ? 2 : 1; }
+  take(LB + '(\\d{4})\\s*년\\s*(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일' + WDP + TAIL, function (m) { return mk(N(m[1]), N(m[2]), N(m[3])); })
+  || take(LB + '(\\d{4})\\s*[-./]\\s*(\\d{1,2})\\s*[-./]\\s*(\\d{1,2})\\.?' + WDP + TAIL, function (m) { return mk(N(m[1]), N(m[2]), N(m[3])); })
+  || take(LB + '(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일' + WDP + TAIL, function (m) { return monthDay(t, N(m[1]), N(m[2])); })
+  || take(LB + '(\\d{1,2})\\s*\\.\\s*(\\d{1,2})\\s*\\.(?!\\d)' + WDP + TAIL, function (m) { return monthDay(t, N(m[1]), N(m[2])); })
+  || take(LB + '(\\d{1,2})\\s*[/.]\\s*(\\d{1,2})(?![\\d.])' + WDP + TAIL + '(?=\\s)', function (m) { return monthDay(t, N(m[1]), N(m[2])); })
+  || take(SB + '(오늘|금일)' + TAIL + '(?=\\s)', function () { return t; })
+  || take(SB + '(내일|명일)' + TAIL + '(?=\\s)', function () { return plus(t, 1); })
+  || take(SB + '모레' + TAIL + '(?=\\s)', function () { return plus(t, 2); })
+  || take(SB + '글피' + TAIL + '(?=\\s)', function () { return plus(t, 3); })
+  || take(SB + '(\\d{1,3})\\s*일\\s*(?:후|뒤)' + TAIL, function (m) { return plus(t, N(m[1])); })
+  || take(SB + '(\\d{1,2})\\s*주\\s*(?:후|뒤)' + TAIL, function (m) { return plus(t, 7 * N(m[1])); })
+  || take(SB + WK + '\\s*(' + WD + ')(?:요일)?' + TAIL, function (m) { return plus(monday(t), 7 * weeks(m[1]) + (dowOf(m[2]) + 6) % 7); })
+  || take(SB + WK + '\\s*(?:중|안|내)?' + TAIL + '(?=\\s)', function (m) { var w = weeks(m[1]); return w === 0 ? plus(monday(t), 4) : plus(monday(t), 7 * w); })
+  || take(SB + '(' + WD + ')요일' + TAIL, function (m) { return nextDow(t, dowOf(m[1])); })
+  || take(SB + '(?:이번\\s*)?(?:달|월)\\s*말' + TAIL + '(?=\\s)', function () { return new Date(t.getFullYear(), t.getMonth() + 1, 0); })
+  || take(SB + '다음\\s*달\\s*말' + TAIL + '(?=\\s)', function () { return new Date(t.getFullYear(), t.getMonth() + 2, 0); })
+  || take(SB + '다음\\s*달\\s*(\\d{1,2})\\s*일' + TAIL, function (m) { var x = new Date(t.getFullYear(), t.getMonth() + 1, 1); return safeDay(x.getFullYear(), x.getMonth() + 1, N(m[1])); })
+  || take(LB + '(\\d{1,2})\\s*일' + WDP + TAIL + '(?=\\s)', function (m) {
+       var d = N(m[1]); if (d < 1 || d > 31) return null;
+       var x = safeDay(t.getFullYear(), t.getMonth() + 1, d);
+       if (x < t) { var nx = new Date(t.getFullYear(), t.getMonth() + 1, 1); x = safeDay(nx.getFullYear(), nx.getMonth() + 1, d); }
+       return x;
+     });
+  var title = s.replace(/\s+/g, ' ').trim();
+  return { title: title || text.trim(), due: due };
 }
 
 function inView(i, v) {
   v = v || view;
   var today = day(0);
+  if (v === '달력') return i.due === (selDay || today);
   if (v === '오늘') return !i.done ? (i.myDay === today || (i.due && i.due <= today)) : (i.due === today || (i.doneAt && ymd(new Date(i.doneAt)) === today));
   if (v === '중요') return i.important;
   if (v === '예정') return !!i.due;
@@ -156,11 +220,11 @@ function render() {
     $('list').innerHTML = '<div class="setup">아직 연결되지 않았습니다.<br>PC 업무 도구 모음 › <b>할 일</b> › <b>📱 폰 연결</b>에서 <b>폰 주소 복사</b>를 눌러, 그 주소를 이 폰의 크롬에서 한 번 여세요.</div>';
     return;
   }
-  var views = ['오늘', '중요', '예정', '전체'].concat(S.lists);
+  var views = ['오늘', '달력', '중요', '예정', '전체'].concat(S.lists);
   if (views.indexOf(view) < 0) view = '오늘';
   var open = live().filter(function (i) { return !i.done; });
   $('chips').innerHTML = views.map(function (v) {
-    var n = open.filter(function (i) { return inView(i, v); }).length;
+    var n = v === '달력' ? 0 : open.filter(function (i) { return inView(i, v); }).length;
     return '<button class="chip' + (v === view ? ' on' : '') + '" data-v="' + esc(v) + '">' + esc(v) + (n ? ' ' + n : '') + '</button>';
   }).join('');
   var all = live().filter(function (i) { return inView(i); });
@@ -171,7 +235,8 @@ function render() {
   });
   var done = all.filter(function (i) { return i.done; }).sort(function (a, b) { return (b.doneAt || 0) - (a.doneAt || 0); });
   var html = todo.map(row).join('');
-  if (!todo.length) html = '<div class="empty">' + (view === '오늘' ? '오늘 할 일이 없습니다' : '할 일이 없습니다') + '</div>';
+  if (!todo.length) html = '<div class="empty">' + (view === '오늘' ? '오늘 할 일이 없습니다' : view === '달력' ? '이 날 할 일이 없습니다<br>아래에 적으면 이 날로 들어갑니다' : '할 일이 없습니다') + '</div>';
+  if (view === '달력') html = calendar() + '<div class="dayhead">' + dayTitle(selDay || day(0)) + '</div>' + html;
   if (done.length) {
     html += '<button class="sec" id="toggleDone">' + (showDone ? '▾' : '▸') + ' 완료 ' + done.length + '</button>';
     if (showDone) html += done.map(row).join('');
@@ -182,7 +247,7 @@ function render() {
 function row(i) {
   var today = day(0), meta = [];
   if (i.due) meta.push(i.due < today && !i.done ? '<span class="late">' + dueText(i.due) + '</span>' : dueText(i.due));
-  if (['오늘', '중요', '예정', '전체'].indexOf(view) >= 0) meta.push(esc(i.list));
+  if (['오늘', '달력', '중요', '예정', '전체'].indexOf(view) >= 0) meta.push(esc(i.list));
   if (i.note) meta.push('메모');
   return '<div class="item' + (i.done ? ' done' : '') + '" data-id="' + esc(i.id) + '">' +
     '<button class="ck" data-a="done" aria-label="완료"></button>' +
@@ -198,6 +263,33 @@ function dueText(d) {
   return Number(p[1]) + '월 ' + Number(p[2]) + '일';
 }
 
+// ---- 달력: 한 달 칸마다 그날 할 일 두 개까지, 날을 누르면 아래에 그날 할 일 ----
+function dayTitle(d) {
+  var p = d.split('-'), x = new Date(N2(p[0]), N2(p[1]) - 1, N2(p[2]));
+  return (x.getMonth() + 1) + '월 ' + x.getDate() + '일 (' + '일월화수목금토'.charAt(x.getDay()) + ')' + (d === day(0) ? ' · 오늘' : '');
+}
+function N2(x) { return parseInt(x, 10); }
+function calendar() {
+  var today = day(0), sel = selDay || today;
+  if (!calMonth) { var sp = sel.split('-'); calMonth = new Date(N2(sp[0]), N2(sp[1]) - 1, 1); }
+  var y = calMonth.getFullYear(), m = calMonth.getMonth();
+  var start = new Date(y, m, 1 - new Date(y, m, 1).getDay());
+  var end = new Date(y, m + 1, 0); end = new Date(y, m, end.getDate() + (6 - end.getDay()));
+  var by = {};
+  live().forEach(function (i) { if (i.due) (by[i.due] = by[i.due] || []).push(i); });
+  var h = '<div class="cal"><div class="calhead"><button type="button" data-cal="-1">‹</button><b>' + y + '년 ' + (m + 1) + '월</b><button type="button" data-cal="1">›</button><button type="button" data-cal="0">오늘</button></div><div class="calgrid">';
+  '일월화수목금토'.split('').forEach(function (w) { h += '<div class="wd">' + w + '</div>'; });
+  for (var d = start; d <= end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    var k = ymd(d), list = (by[k] || []).slice().sort(function (a, b) { return (a.done ? 1 : 0) - (b.done ? 1 : 0); });
+    var cls = 'cd' + (d.getMonth() !== m ? ' other' : '') + (k === today ? ' today' : '') + (k === sel ? ' sel' : '') + (d.getDay() === 0 ? ' sun' : d.getDay() === 6 ? ' sat' : '');
+    h += '<button type="button" class="' + cls + '" data-day="' + k + '"><span class="n">' + d.getDate() + '</span>';
+    list.slice(0, 2).forEach(function (i) { h += '<span class="e' + (i.done ? ' dn' : k < today ? ' late' : '') + '">' + esc(i.title) + '</span>'; });
+    if (list.length > 2) h += '<span class="more">+' + (list.length - 2) + '</span>';
+    h += '</button>';
+  }
+  return h + '</div></div>';
+}
+
 function find(id) { return S.items.filter(function (i) { return i.id === id; })[0]; }
 function touch(i) { if (i) i.updated = now(); dirty = true; store(); render(); later(); }
 
@@ -206,14 +298,23 @@ function add(text) {
   if (!p.title) return null;
   var t = now();
   var list = S.lists.indexOf(view) >= 0 ? view : S.lists[0];
-  var item = { id: uid(), title: p.title, note: '', list: list, due: p.due || (view === '오늘' ? day(0) : null), important: view === '중요', done: false, deleted: false, created: t, updated: t, doneAt: null };
+  var fallback = view === '오늘' ? day(0) : view === '달력' ? (selDay || day(0)) : null;
+  var item = { id: uid(), title: p.title, note: '', list: list, due: p.due || fallback, important: view === '중요', done: false, deleted: false, created: t, updated: t, doneAt: null };
   S.items.push(item);
   touch(item);
   return item;
 }
 
 // ---- 맞추기: 구글 스크립트에 바로 보낸다 (폰에 먼저 저장하므로 화면은 기다리지 않는다) ----
-function later() { clearTimeout(timer); timer = setTimeout(syncNow, 600); }
+// 고친 뒤 2.5초 동안 더 고치지 않으면 한 번에 보낸다. 받아 온 것은 바뀐 게 있을 때만, 누르는 중이 아닐 때 다시 그린다
+function later() { clearTimeout(timer); timer = setTimeout(syncNow, 2500); }
+document.addEventListener('pointerdown', function () { lastTap = now(); }, true);
+function softRender() {
+  clearTimeout(softRender.t);
+  if (editing || now() - lastTap < 1500) { softRender.t = setTimeout(softRender, 700); return; }
+  render();
+}
+function sig() { return JSON.stringify([S.items, S.lists]); }
 function body() { return JSON.stringify({ k: K, items: S.items, lists: S.lists, listsUpdated: S.listsUpdated || 0 }); }
 function syncNow() {
   if (!U || !K) return;
@@ -224,8 +325,9 @@ function syncNow() {
   fetch(U, { method: 'POST', body: body(), signal: ctl ? ctl.signal : undefined, credentials: 'omit' })
     .then(function (r) { return r.json(); })
     .then(function (d) {
-      clearTimeout(to); busy = false;
+      clearTimeout(to); busy = false; lastSync = now();
       if (!d || d.error || !d.items) { dirty = true; store(); $('state').textContent = d && d.error === 'key' ? '열쇠가 맞지 않음' : '맞추지 못함'; return; }
+      var before = sig();
       // 보내는 사이 폰에서 고친 것은 남긴다
       var map = {};
       d.items.forEach(function (i) { map[i.id] = i; });
@@ -235,11 +337,11 @@ function syncNow() {
       store();
       var t = new Date();
       $('state').textContent = ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2) + ' 맞춤';
-      if (!editing) render();
+      if (sig() !== before) softRender();
       if (again || dirty) { again = false; later(); }
     })
     .catch(function () {
-      clearTimeout(to); busy = false; dirty = true; store();
+      clearTimeout(to); busy = false; dirty = true; store(); lastSync = now();
       $('state').textContent = '연결 안 됨 · 폰에 저장됨';
     });
 }
@@ -247,7 +349,7 @@ function syncNow() {
 document.addEventListener('visibilitychange', function () {
   if (document.hidden) {
     if (dirty && U && K) { try { fetch(U, { method: 'POST', body: body(), keepalive: true, credentials: 'omit' }).catch(function () {}); } catch (e) {} }
-  } else if (!editing) syncNow();
+  } else if (!editing && now() - lastSync > 20000) syncNow();
 });
 
 // ---- 누르기 ----
@@ -257,6 +359,19 @@ $('chips').onclick = function (e) {
 };
 $('list').onclick = function (e) {
   if (e.target.id === 'toggleDone') { showDone = !showDone; render(); return; }
+  var c = e.target.closest('[data-cal]');
+  if (c) {
+    var step = N2(c.getAttribute('data-cal'));
+    if (step === 0) { selDay = day(0); calMonth = null; }
+    else calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + step, 1);
+    render(); return;
+  }
+  var cd = e.target.closest('[data-day]');
+  if (cd) {
+    selDay = cd.getAttribute('data-day');
+    if (cd.classList.contains('other')) calMonth = null;
+    render(); return;
+  }
   var el = e.target.closest('[data-a]'), r = e.target.closest('.item');
   if (!el || !r) return;
   var i = find(r.getAttribute('data-id')), a = el.getAttribute('data-a');
@@ -266,9 +381,16 @@ $('list').onclick = function (e) {
   else if (a === 'edit') openEdit(i);
 };
 function added(item) { if (item) say('추가했습니다' + (item.due ? ' · ' + dueText(item.due) : '')); }
-function submit() { var v = $('new').value; if (!v.trim()) return; $('new').value = ''; added(add(v)); }
-$('addBtn').onclick = submit;
-$('new').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+// 추가·🎤를 누를 때 입력칸이 포커스를 잃으면 키보드가 내려가며 화면이 밀려 누른 게 빗나간다 → 포커스를 그대로 둔다.
+// 넣을 때는 입력칸을 먼저 놓아(한글 조합을 끝내고) 비운다. 키보드의 완료(Enter)도 같은 길로.
+['mic', 'addBtn'].forEach(function (id) { $(id).addEventListener('pointerdown', function (e) { e.preventDefault(); }); });
+function submit() {
+  var inp = $('new'), v = inp.value;
+  if (!v.trim()) { inp.focus(); return; }
+  inp.blur(); inp.value = '';
+  added(add(v));
+}
+$('bar').onsubmit = function (e) { e.preventDefault(); submit(); };
 
 // ---- 고치기 창 ----
 function openEdit(i) {
@@ -283,14 +405,16 @@ document.querySelector('.quick').onclick = function (e) {
   $('eDue').value = d === '-1' ? '' : day(Number(d));
 };
 $('eSave').onclick = function () {
-  var i = editing; if (!i) return;
+  if (!editing) return;
+  var i = find(editing.id) || editing; // 고치는 사이 맞추기로 새 것이 왔어도 그 항목에 넣는다
   i.title = $('eTitle').value.trim() || i.title; i.note = $('eNote').value; i.due = $('eDue').value || null; i.list = $('eList').value;
   editing = null; $('sheet').hidden = true; touch(i);
 };
 $('eCancel').onclick = closeEdit;
 $('sheet').onclick = function (e) { if (e.target.id === 'sheet') closeEdit(); };
 $('eDel').onclick = function () {
-  var i = editing; if (!i || !confirm('이 할 일을 지울까요?')) return;
+  if (!editing || !confirm('이 할 일을 지울까요?')) return;
+  var i = find(editing.id) || editing;
   i.deleted = true; i.title = ''; i.note = ''; editing = null; $('sheet').hidden = true; touch(i); say('지웠습니다');
 };
 
@@ -342,6 +466,15 @@ $('vList').onclick = function () {
 render();
 if (voiceMode && U && K) { $('voice').hidden = false; listen(true); }
 syncNow();
-setInterval(function () { if (!document.hidden && !editing) syncNow(); }, 30000);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+// 켜 둔 동안은 2분마다만 (PC에서 고친 것 가져오기)
+setInterval(function () { if (!document.hidden && !editing && now() - lastSync > 100000) syncNow(); }, 120000);
+// 화면 파일이 새로 올라오면 한 번 새로 고친다 (적는 중·듣는 중이면 다음에)
+if ('serviceWorker' in navigator) {
+  var hadCtl = !!navigator.serviceWorker.controller, reloaded = false;
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!hadCtl || reloaded || editing || rec || $('new').value || !$('voice').hidden) return;
+    reloaded = true; store(); location.reload();
+  });
+}
 </script></body></html>

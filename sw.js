@@ -1,5 +1,5 @@
 // 할 일 폰 화면: 화면 파일을 폰에 담아 두어 인터넷이 느려도 바로 열린다. 할 일 자료(구글)는 담지 않는다.
-var C = 'todo-v1';
+var C = 'todo-v2';
 var FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
